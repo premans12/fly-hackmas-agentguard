@@ -6,12 +6,14 @@ external connector, and only then performs the connector call. Anything
 above the limit or outside the allowlist is held for human approval and
 the connector is never touched. Every decision is audit-logged.
 
-The connector call here is a local stand-in (prints the unsigned intent);
-on Fly.io it is replaced by a Sprites connector call. No secret key is
+On a Fly.io Sprite the connector call goes through the Sprites
+gateway to GitHub; locally it falls back to a stand-in receipt. No secret key is
 ever seen or stored by the guard.
 """
 import json
+import os
 import sys
+import urllib.request
 
 from agentpay_guard import AgentPayGuard
 
@@ -21,8 +23,29 @@ OTHER = "G" + "C" * 55  # not allowlisted
 
 
 def connector_call(intent):
-    """Stand-in for a Sprites connector call. Returns a receipt."""
-    return {"connector": "sprites-standin", "accepted": True, "intent": intent}
+    """Call the GitHub Sprites connector through the Fly gateway.
+
+    On a Sprite, GITHUB_CONNECTOR_ID selects the connected GitHub
+    connector; the credential stays in the Fly gateway and never enters
+    the Sprite. Locally (no env var) this returns a stand-in receipt so
+    the demo still runs anywhere.
+    """
+    connector_id = os.environ.get("GITHUB_CONNECTOR_ID")
+    if not connector_id:
+        return {"connector": "sprites-standin", "accepted": True, "intent": intent}
+    url = (
+        "http://sprite.internal/v1/gateway/github/"
+        f"{connector_id}/repos/premans12/fly-hackmas-agentguard"
+    )
+    with urllib.request.urlopen(url, timeout=15) as resp:
+        data = json.loads(resp.read().decode())
+    return {
+        "connector": "github",
+        "status": resp.status,
+        "repo": data.get("full_name"),
+        "default_branch": data.get("default_branch"),
+        "private": data.get("private"),
+    }
 
 
 def run_task(guard, agent_id, destination, amount):
